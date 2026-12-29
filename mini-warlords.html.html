@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Mini Warlords</title>
+  <style>
+    :root {
+      --bg: #11151c;
+      --panel: #1b2230;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --danger: #ef4444;
+      --gold: #eab308;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 10px;
+      gap: 8px;
+      min-height: 100dvh;
+    }
+    .hud {
+      width: 100%;
+      max-width: 640px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+    }
+    .stats { font-size: 13px; font-weight: 600; }
+    .buttons { display: flex; gap: 6px; flex-wrap: wrap; }
+    button {
+      flex: 1 1 auto;
+      min-height: 38px;
+      background: #283347;
+      color: var(--text);
+      border: 1px solid #475569;
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:active:not(:disabled) { transform: scale(0.98); }
+    button:disabled { opacity: 0.45; cursor: default; }
+    button.primary { background: #1d4ed8; border-color: #3b82f6; }
+    button.danger { background: #991b1b; border-color: #ef4444; }
+
+    .map-wrap { width: 100%; max-width: 640px; position: relative; }
+    canvas {
+      width: 100%;
+      height: auto;
+      display: block;
+      border: 2px solid var(--border);
+      border-radius: 10px;
+      background: #1e293b;
+      touch-action: manipulation;
+    }
+    .log {
+      width: 100%;
+      max-width: 640px;
+      font-size: 13px;
+      color: #cbd5e1;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+
+    .combat-overlay {
+      display: none;
+      width: 100%;
+      max-width: 640px;
+      background: #161d2b;
+      border: 2px solid #60a5fa;
+      border-radius: 12px;
+      padding: 10px;
+    }
+    .combat-header { font-size: 14px; margin-bottom: 8px; }
+    .combat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .combat-grid h4 { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
+    .unit-card {
+      background: #232d40;
+      border: 1px solid #3b4a63;
+      border-radius: 8px;
+      padding: 8px;
+      margin-bottom: 6px;
+      font-size: 12px;
+    }
+    .unit-card.active { border-color: #facc15; box-shadow: 0 0 0 1px #facc15; }
+    .unit-card.targetable {
+      border-color: #f87171;
+      background: #3a1f26;
+      cursor: pointer;
+    }
+    .sub { color: var(--muted); font-size: 11px; margin-top: 2px; }
+    .badge {
+      display: inline-block;
+      margin-top: 4px;
+      margin-right: 4px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      background: #334155;
+      color: #e2e8f0;
+    }
+    .badge.castle { background: #78350f; color: #fde68a; }
+    .combat-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+    .hint { font-size: 12px; color: #93c5fd; }
+    .combat-log {
+      margin-top: 8px;
+      font-size: 12px;
+      color: #cbd5e1;
+      border-top: 1px solid var(--border);
+      padding-top: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div id="stats" class="stats"></div>
+    <div class="buttons">
+      <button id="recruitInf">Пехота 30g</button>
+      <button id="recruitArc">Лучники 45g</button>
+      <button id="recruitKn">Рыцари 70g</button>
+      <button id="endTurn" class="primary">Конец хода</button>
+    </div>
+  </div>
+
+  <div class="map-wrap">
+    <canvas id="map" width="640" height="448"></canvas>
+  </div>
+
+  <div id="combatOverlay" class="combat-overlay"></div>
+  <div id="log" class="log"></div>
+
+  <script>
+    const MAP_COLS = 10, MAP_ROWS = 7, TILE_SIZE = 64;
+    const UNIT_STATS = {
+      infantry: { name: "Пехота", cost: 30, maxHp: 12, attack: 5, defense: 3, initiative: 5 },
+      archer: { name: "Лучники", cost: 45, maxHp: 8, attack: 7, defense: 1, initiative: 7 },
+      knight: { name: "Рыцари", cost: 70, maxHp: 22, attack: 10, defense: 5, initiative: 6 },
+    };
+
+    const createStack = (type, count) => ({
+      id: `${type}_${Math.random().toString(36).slice(2, 8)}`,
+      type,
+      count,
+      hp: UNIT_STATS[type].maxHp,
+      defending: false,
+    });
+
+    function generateGrid(castles) {
+      const grid = [];
+      for (let y = 0; y < MAP_ROWS; y++) {
+        const row = [];
+        for (let x = 0; x < MAP_COLS; x++) {
+          const r = Math.random();
+          let t = "grass";
+          if (r > 0.72 && r <= 0.9) t = "forest";
+          if (r > 0.9) t = "mountain";
+          if (castles.some(c => c.x === x && c.y === y)) t = "grass";
+          row.push(t);
+        }
+        grid.push(row);
+      }
+      return grid;
+    }
+
+    function createInitialState() {
+      const castles = [
+        { id: "c_player", x: 1, y: 3, owner: "player", income: 35, garrison: [createStack("infantry", 2)] },
+        { id: "c_mid", x: 5, y: 3, owner: "neutral", income: 25, garrison: [createStack("infantry", 3), createStack("archer", 1)] },
+        { id: "c_ai", x: 8, y: 3, owner: "ai", income: 35, garrison: [createStack("infantry", 2), createStack("archer", 1)] },
+      ];
+      return {
+        phase: "world",
+        turn: 1,
+        gold: 120,
+        cols: MAP_COLS,
+        rows: MAP_ROWS,
+        tileSize: TILE_SIZE,
+        grid: generateGrid(castles),
+        castles,
+        armies: [
+          { id: "p1", x: 1, y: 3, owner: "player", moves: 3, maxMoves: 3, stacks: [createStack("infantry", 4), createStack("archer", 2)] },
+          { id: "a1", x: 8, y: 3, owner: "ai", moves: 2, maxMoves: 2, stacks: [createStack("infantry", 4), createStack("knight", 1)] },
+        ],
+        selected: { x: 1, y: 3 },
+        combat: null,
+        message: "Выберите свой отряд и нажмите на соседнюю клетку для хода или штурма.",
+        winner: null,
+      };
+    }
+
+    const getCastleAt = (s, x, y) => s.castles.find(c => c.x === x && c.y === y);
+    const getArmyAt = (s, x, y, owner) => s.armies.find(a => a.x === x && a.y === y && (!owner || a.owner === owner));
+    const getArmyPower = (stacks) => stacks.reduce((sum, st) => sum + st.count, 0);
+
+    function initCombat(attacker, defenderArmy, castle, targetX, targetY) {
+      const units = [];
+      attacker.stacks.filter(s => s.count > 0).forEach((s, i) => {
+        units.push({ uid: `atk_${i}_${s.id}`, side: "attacker", owner: attacker.owner, stack: { ...s, defending: false } });
+      });
+      if (defenderArmy) {
+        defenderArmy.stacks.filter(s => s.count > 0).forEach((s, i) => {
+          units.push({ uid: `def_${i}_${s.id}`, side: "defender", owner: defenderArmy.owner, stack: { ...s, defending: false } });
+        });
+      }
+      const defenderOwner = defenderArmy?.owner ?? castle?.owner ?? "neutral";
+      const hasCastleBonus = Boolean(castle && castle.owner !== attacker.owner);
+      if (hasCastleBonus) {
+        castle.garrison.filter(s => s.count > 0).forEach((s, i) => {
+          units.push({ uid: `gar_${i}_${s.id}`, side: "defender", owner: castle.owner, stack: { ...s, defending: false }, isCastleGarrison: true });
+        });
+      }
+      const turnOrder = [...units].sort((a, b) => UNIT_STATS[b.stack.type].initiative - UNIT_STATS[a.stack.type].initiative).map(u => u.uid);
+      return {
+        attackerArmyId: attacker.id,
+        defenderArmyId: defenderArmy?.id ?? null,
+        targetX, targetY,
+        attackerOwner: attacker.owner,
+        defenderOwner,
+        units, turnOrder,
+        activeIndex: 0,
+        round: 1,
+        defenseBonus: hasCastleBonus ? 2 : 0,
+        log: [hasCastleBonus ? "Штурм замка! Гарнизон получает +2 защиты." : "Бой начался!"],
+      };
+    }
+
+    const getActiveUnit = (c) => c.units.find(u => u.uid === c.turnOrder[c.activeIndex] && u.stack.count > 0);
+    const getAliveUnits = (c, side) => c.units.filter(u => u.stack.count > 0 && (!side || u.side === side));
+
+    function advanceCombatTurn(c) {
+      const alive = new Set(c.units.filter(u => u.stack.count > 0).map(u => u.uid));
+      c.turnOrder = c.turnOrder.filter(id => alive.has(id));
+      if (!c.turnOrder.length) return;
+      c.activeIndex += 1;
+      if (c.activeIndex >= c.turnOrder.length) {
+        c.activeIndex = 0;
+        c.round += 1;
+      }
+      const next = getActiveUnit(c);
+      if (next) next.stack.defending = false;
+    }
+
+    function applyDamage(target, totalDamage) {
+      const stats = UNIT_STATS[target.stack.type];
+      let rem = totalDamage, losses = 0;
+      while (rem > 0 && target.stack.count > 0) {
+        if (rem >= target.stack.hp) {
+          rem -= target.stack.hp;
+          target.stack.count -= 1;
+          losses += 1;
+          target.stack.hp = stats.maxHp;
+        } else {
+          target.stack.hp -= rem;
+          rem = 0;
+        }
+      }
+      return losses;
+    }
+
+    function performAttack(c, atk, target) {
+      const aStats = UNIT_STATS[atk.stack.type], dStats = UNIT_STATS[target.stack.type];
+      const def = dStats.defense + (target.stack.defending ? 3 : 0) + (target.isCastleGarrison ? c.defenseBonus : 0);
+      const dmg = Math.max(1, Math.round((aStats.attack * atk.stack.count - def * 0.6) * (0.85 + Math.random() * 0.3)));
+      const losses = applyDamage(target, dmg);
+      c.log.unshift(`${aStats.name} (${atk.owner === "player" ? "Вы" : "ИИ"}) -> ${dStats.name}: -${dmg} HP (пало: ${losses})`);
+      advanceCombatTurn(c);
+    }
+
+    function performDefend(c, unit) {
+      unit.stack.defending = true;
+      c.log.unshift(`${UNIT_STATS[unit.stack.type].name} встают в оборону (+3 защиты).`);
+      advanceCombatTurn(c);
+    }
+
+    function checkCombatResult(c) {
+      const atkAlive = getAliveUnits(c, "attacker").length > 0;
+      const defAlive = getAliveUnits(c, "defender").length > 0;
+      if (atkAlive && !defAlive) return "attacker";
+      if (!atkAlive && defAlive) return "defender";
+      return null;
+    }
+
+    function runAiCombatTurn(c) {
+      const active = getActiveUnit(c);
+      if (!active || active.owner === "player") return;
+      const targets = getAliveUnits(c, active.side === "attacker" ? "defender" : "attacker");
+      if (!targets.length) return;
+      targets.sort((a, b) => a.stack.count - b.stack.count);
+      performAttack(c, active, targets[0]);
+    }
+
+    function finalizeCombat(state, retreated = false) {
+      const c = state.combat;
+      if (!c) return;
+      const res = retreated ? "defender" : checkCombatResult(c);
+      if (!res) return;
+
+      const attacker = state.armies.find(a => a.id === c.attackerArmyId);
+      const defender = c.defenderArmyId ? state.armies.find(a => a.id === c.defenderArmyId) : undefined;
+      const castle = getCastleAt(state, c.targetX, c.targetY);
+
+      if (res === "attacker" && attacker) {
+        attacker.stacks = getAliveUnits(c, "attacker").map(u => u.stack);
+        attacker.x = c.targetX; attacker.y = c.targetY; attacker.moves = 0;
+        if (defender) state.armies = state.armies.filter(a => a.id !== defender.id);
+        if (castle && castle.owner !== attacker.owner) {
+          castle.owner = attacker.owner;
+          castle.garrison = [createStack("infantry", 2)];
+        }
+        state.selected = { x: attacker.x, y: attacker.y };
+        state.message = attacker.owner === "player" ? "Победа! Клетка захвачена." : "ИИ выиграл бой.";
+      } else {
+        if (attacker && !retreated) state.armies = state.armies.filter(a => a.id !== attacker.id);
+        if (defender) defender.stacks = getAliveUnits(c, "defender").filter(u => !u.isCastleGarrison).map(u => u.stack);
+        if (castle) castle.garrison = getAliveUnits(c, "defender").filter(u => u.isCastleGarrison).map(u => u.stack);
+        state.message = retreated ? "Вы отступили с поля боя." : "Отряд атакующих разбит.";
+      }
+      state.combat = null;
+      state.phase = "world";
+      const pCastles = state.castles.filter(x => x.owner === "player").length;
+      const aiCastles = state.castles.filter(x => x.owner === "ai").length;
+      if (aiCastles === 0) { state.phase = "gameover"; state.winner = "player"; state.message = "Победа! Все замки захвачены."; }
+      if (pCastles === 0) { state.phase = "gameover"; state.winner = "ai"; state.message = "Поражение. ИИ захватил все ваши замки."; }
+    }
+
+    function recruitUnit(state, type) {
+      if (state.phase !== "world") return;
+      const castle = state.castles.find(c => c.owner === "player");
+      if (!castle) return (state.message = "У вас нет замков.");
+      const stats = UNIT_STATS[type];
+      if (state.gold < stats.cost) return (state.message = `Нужно ${stats.cost}g.`);
+      state.gold -= stats.cost;
+      let army = getArmyAt(state, castle.x, castle.y, "player");
+      if (!army) {
+        army = { id: "p_" + Date.now(), x: castle.x, y: castle.y, owner: "player", moves: 3, maxMoves: 3, stacks: [] };
+        state.armies.push(army);
+      }
+      const ex = army.stacks.find(s => s.type === type);
+      if (ex) ex.count += 1; else army.stacks.push(createStack(type, 1));
+      state.selected = { x: castle.x, y: castle.y };
+      state.message = `Нанят отряд: ${stats.name}.`;
+    }
+
+    function syncCombatLoop(state) {
+      if (!state.combat) return;
+      if (checkCombatResult(state.combat)) return finalizeCombat(state);
+      let guard = 0;
+      while (state.combat && getActiveUnit(state.combat)?.owner !== "player" && guard < 12) {
+        runAiCombatTurn(state.combat);
+        if (checkCombatResult(state.combat)) { finalizeCombat(state); break; }
+        guard += 1;
+      }
+    }
+
+    function handleTileClick(state, x, y) {
+      if (state.phase !== "world" || x < 0 || y < 0 || x >= state.cols || y >= state.rows) return;
+      if (getArmyAt(state, x, y, "player")) { state.selected = { x, y }; return; }
+      const sel = getArmyAt(state, state.selected.x, state.selected.y, "player");
+      const dist = Math.abs(x - state.selected.x) + Math.abs(y - state.selected.y);
+      if (!sel || sel.moves <= 0 || dist !== 1) return;
+      if (state.grid[y][x] === "mountain") { state.message = "Горы непроходимы."; return; }
+      const enemy = getArmyAt(state, x, y, "ai");
+      const castle = getCastleAt(state, x, y);
+      if (enemy || (castle && castle.owner !== "player")) {
+        state.combat = initCombat(sel, enemy, castle, x, y);
+        state.phase = "combat";
+        syncCombatLoop(state);
+        return;
+      }
+      sel.x = x; sel.y = y; sel.moves -= 1;
+      state.selected = { x, y };
+      state.message = `Ход в (${x}, ${y}). Осталось шагов: ${sel.moves}.`;
+    }
+
+    function endTurn(state) {
+      if (state.phase !== "world") return;
+      state.turn += 1;
+      for (const c of state.castles) {
+        if (c.owner === "player") state.gold += c.income;
+        if (c.owner === "ai" && state.turn % 2 === 0) {
+          const inf = c.garrison.find(s => s.type === "infantry");
+          if (inf) inf.count = Math.min(8, inf.count + 1);
+        }
+      }
+      for (const a of state.armies) a.moves = a.maxMoves;
+      const ai = state.armies.find(a => a.owner === "ai");
+      const target = state.castles.find(c => c.owner !== "ai") ?? state.castles[0];
+      if (ai && target) {
+        const dx = Math.sign(target.x - ai.x), dy = Math.sign(target.y - ai.y);
+        const nx = dx !== 0 ? ai.x + dx : ai.x, ny = dx === 0 ? ai.y + dy : ai.y;
+        if (state.grid[ny]?.[nx] !== "mountain") {
+          const pArmy = getArmyAt(state, nx, ny, "player");
+          const castle = getCastleAt(state, nx, ny);
+          if (pArmy || (castle && castle.owner === "player")) {
+            state.combat = initCombat(ai, pArmy, castle, nx, ny);
+            state.phase = "combat";
+            syncCombatLoop(state);
+            return;
+          }
+          ai.x = nx; ai.y = ny;
+        }
+      }
+    }
+
+    const canvas = document.getElementById("map");
+    const ctx = canvas.getContext("2d");
+    const statsEl = document.getElementById("stats");
+    const logEl = document.getElementById("log");
+    const combatEl = document.getElementById("combatOverlay");
+    const state = createInitialState();
+
+    function renderMap() {
+      const T = state.tileSize;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (let y = 0; y < state.rows; y++) {
+        for (let x = 0; x < state.cols; x++) {
+          const t = state.grid[y][x];
+          ctx.fillStyle = t === "grass" ? "#2d4c2b" : t === "forest" ? "#1e3a29" : "#57534e";
+          ctx.fillRect(x * T, y * T, T - 1, T - 1);
+        }
+      }
+      for (const c of state.castles) {
+        ctx.fillStyle = c.owner === "player" ? "#2563eb" : c.owner === "ai" ? "#dc2626" : "#d97706";
+        ctx.fillRect(c.x * T + 10, c.y * T + 10, T - 20, T - 20);
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 12px system-ui";
+        ctx.fillText(`🏰${getArmyPower(c.garrison)}`, c.x * T + 14, c.y * T + 36);
+      }
+      for (const a of state.armies) {
+        ctx.beginPath();
+        ctx.arc(a.x * T + T / 2, a.y * T + T / 2, 16, 0, Math.PI * 2);
+        ctx.fillStyle = a.owner === "player" ? "#93c5fd" : "#fca5a5";
+        ctx.fill();
+        ctx.fillStyle = "#0f172a";
+        ctx.font = "bold 12px system-ui";
+        ctx.textAlign = "center";
+        ctx.fillText(String(getArmyPower(a.stacks)), a.x * T + T / 2, a.y * T + T / 2 + 4);
+        ctx.textAlign = "left";
+      }
+      ctx.strokeStyle = "#f8fafc";
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(state.selected.x * T + 2, state.selected.y * T + 2, T - 4, T - 4);
+    }
+
+    function renderCombat() {
+      const c = state.combat;
+      if (!c || state.phase !== "combat") { combatEl.style.display = "none"; return; }
+      combatEl.style.display = "block";
+      const active = getActiveUnit(c);
+      const atkUnits = getAliveUnits(c, "attacker");
+      const defUnits = getAliveUnits(c, "defender");
+      const isPlayerTurn = active?.owner === "player";
+
+      const card = (u) => {
+        const st = UNIT_STATS[u.stack.type];
+        const targetable = isPlayerTurn && active && u.side !== active.side;
+        return `<div class="unit-card ${active?.uid === u.uid ? "active" : ""} ${targetable ? "targetable" : ""}" data-uid="${u.uid}">
+          <strong>${st.name}</strong> × ${u.stack.count}
+          <div class="sub">HP ${u.stack.hp}/${st.maxHp} · Атк ${st.attack} · Защ ${st.defense}</div>
+          ${u.stack.defending ? `<span class="badge">Оборона</span>` : ""}
+          ${u.isCastleGarrison ? `<span class="badge castle">Гарнизон</span>` : ""}
+        </div>`;
+      };
+
+      combatEl.innerHTML = `
+        <div class="combat-header"><strong>Раунд ${c.round}</strong> — Ход: ${active ? UNIT_STATS[active.stack.type].name : "—"}</div>
+        <div class="combat-grid">
+          <div><h4>Атакующие</h4>${atkUnits.map(card).join("") || "<em>Разбиты</em>"}</div>
+          <div><h4>Защитники</h4>${defUnits.map(card).join("") || "<em>Разбиты</em>"}</div>
+        </div>
+        <div class="combat-actions">
+          <button id="btnDef" ${!isPlayerTurn ? "disabled" : ""}>Защита (+3)</button>
+          <button id="btnRet" class="danger" ${!isPlayerTurn ? "disabled" : ""}>Отступить</button>
+          <span class="hint">${isPlayerTurn ? "Нажмите на врага для атаки" : "Ход ИИ..."}</span>
+        </div>
+        <div class="combat-log">${c.log.slice(0, 3).map(x => `<div>${x}</div>`).join("")}</div>
+      `;
+
+      combatEl.querySelectorAll(".unit-card.targetable").forEach(el => {
+        el.addEventListener("click", () => {
+          const target = c.units.find(u => u.uid === el.dataset.uid);
+          if (!active || !target) return;
+          performAttack(c, active, target);
+          syncCombatLoop(state);
+          renderAll();
+        });
+      });
+      document.getElementById("btnDef")?.addEventListener("click", () => {
+        if (!active) return;
+        performDefend(c, active);
+        syncCombatLoop(state);
+        renderAll();
+      });
+      document.getElementById("btnRet")?.addEventListener("click", () => {
+        finalizeCombat(state, true);
+        renderAll();
+      });
+    }
+
+    function renderAll() {
+      renderMap();
+      renderCombat();
+      const pCastles = state.castles.filter(c => c.owner === "player").length;
+      statsEl.textContent = `Ход ${state.turn} · ${state.gold}g · Замки ${pCastles}/${state.castles.length}`;
+      logEl.textContent = state.message;
+    }
+
+    canvas.addEventListener("click", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = Math.floor(((e.clientX - rect.left) / rect.width) * state.cols);
+      const y = Math.floor(((e.clientY - rect.top) / rect.height) * state.rows);
+      handleTileClick(state, x, y);
+      renderAll();
+    });
+
+    document.getElementById("recruitInf").onclick = () => { recruitUnit(state, "infantry"); renderAll(); };
+    document.getElementById("recruitArc").onclick = () => { recruitUnit(state, "archer"); renderAll(); };
+    document.getElementById("recruitKn").onclick = () => { recruitUnit(state, "knight"); renderAll(); };
+    document.getElementById("endTurn").onclick = () => { endTurn(state); renderAll(); };
+
+    renderAll();
+  </script>
+</body>
+</html>
